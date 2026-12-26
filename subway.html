@@ -1136,7 +1136,7 @@ function wire(){
 function visitCounter(){
   const note = $('visits');
   const say = (text, count) => { note.textContent = text; if (count !== undefined) { const b = document.createElement('b'); b.textContent = count; note.append(b); } note.hidden = false; redraw(); };
-  if (location.hostname !== PUBLIC_HOST) { say(`Visits: counted on ${PUBLIC_HOST}`); return; }   // previews and local copies add nothing
+  if (location.hostname !== PUBLIC_HOST) { say(`Visitors: counted on ${PUBLIC_HOST}`); return; }   // previews and local copies add nothing
   const today = new Date().toISOString().slice(0, 10);
   let seen = false;
   try { seen = localStorage.getItem('subway-visit') === today; } catch (_) {}
@@ -1147,9 +1147,9 @@ function visitCounter(){
       const n = Number(d.value);
       if (!Number.isFinite(n)) return Promise.reject('no number');
       try { localStorage.setItem('subway-visit', today); } catch (_) {}
-      say('Visits: ', fmt(n));
+      say('Visitors: ', fmt(n));
     })
-    .catch(e => { console.warn(`Visit count unavailable (${e}).`); say('Visits: unavailable right now'); });
+    .catch(e => { console.warn(`Visit count unavailable (${e}).`); say('Visitors: unavailable right now'); });
 }
 async function start(saved){
   saved = saved || {};
