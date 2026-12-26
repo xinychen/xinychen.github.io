@@ -1137,12 +1137,14 @@ function visitCounter(){
   const note = $('visits');
   const say = (text, count, after) => { note.textContent = text; if (count) { const b = document.createElement('b'); b.textContent = count; note.append(b); } if (after) note.append(after); note.hidden = false; redraw(); };
   $('visitsInfo').hidden = !GOATCOUNTER_CODE;
-  if (location.hostname !== PUBLIC_HOST) {   // a preview or your own copy: explain, count nothing
-    if (GOATCOUNTER_CODE) say(`Visits: ${PUBLIC_HOST}`);
-    else say('Visits: ', '1,000', ' (sample, not real)');   // stand-in number
+  if (!GOATCOUNTER_CODE) {                   // no code yet: the labelled stand-in number, on your site too
+    say('Visits: ', '1,000', ' (sample, not real)');
     return;
   }
-  if (!GOATCOUNTER_CODE) return;              // visitors never see an unfinished note
+  if (location.hostname !== PUBLIC_HOST) {   // a preview or your own copy: count nothing
+    say(`Visits: ${PUBLIC_HOST}`);
+    return;
+  }
   const site = `https://${GOATCOUNTER_CODE}.goatcounter.com`;
   window.goatcounter = {path: COUNT_PATH};
   const s = document.createElement('script');
@@ -1150,7 +1152,7 @@ function visitCounter(){
   document.head.append(s);
   fetch(`${site}/counter/${encodeURIComponent(COUNT_PATH)}.json`)
     .then(r => r.ok ? r.json() : Promise.reject(r.status))
-    .then(d => say('Visits to this map: ', d.count))
+    .then(d => say('Visits: ', d.count))
     .catch(e => console.warn(`Visit count not shown (${e}). Check that visitor counts are allowed in the GoatCounter settings.`));
 }
 async function start(saved){
