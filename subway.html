@@ -1138,8 +1138,8 @@ function visitCounter(){
   const say = (text, count, after) => { note.textContent = text; if (count) { const b = document.createElement('b'); b.textContent = count; note.append(b); } if (after) note.append(after); note.hidden = false; redraw(); };
   $('visitsInfo').hidden = !GOATCOUNTER_CODE;
   if (location.hostname !== PUBLIC_HOST) {   // a preview or your own copy: explain, count nothing
-    if (GOATCOUNTER_CODE) say(`Visits are shown on ${PUBLIC_HOST}`);
-    else say('Visits to this map: ', '1,000', ' (sample, not real)');   // stand-in number
+    if (GOATCOUNTER_CODE) say(`Visits: ${PUBLIC_HOST}`);
+    else say('Visits: ', '1,000', ' (sample, not real)');   // stand-in number
     return;
   }
   if (!GOATCOUNTER_CODE) return;              // visitors never see an unfinished note
