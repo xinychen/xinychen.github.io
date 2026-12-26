@@ -1139,7 +1139,7 @@ function visitCounter(){
   $('visitsInfo').hidden = !GOATCOUNTER_CODE;
   if (location.hostname !== PUBLIC_HOST) {   // a preview or your own copy: explain, count nothing
     if (GOATCOUNTER_CODE) say(`Visits are shown on ${PUBLIC_HOST}`);
-    else say('Visits to this map: ', '1,234', ' (sample, not real)');   // stand-in number
+    else say('Visits to this map: ', '1,000', ' (sample, not real)');   // stand-in number
     return;
   }
   if (!GOATCOUNTER_CODE) return;              // visitors never see an unfinished note
