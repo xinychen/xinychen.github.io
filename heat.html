@@ -27,8 +27,12 @@ header button[aria-selected="true"]{background:var(--active);color:#fff}
 main{flex:1;min-height:0;position:relative}
 .view{position:absolute;inset:0;margin:0 54px}
 .view[hidden]{display:none}
-#view-map{overflow:hidden;background:#e4e7eb}
-#map{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+#view-map{overflow:hidden;background:#c2c8ca}
+#gl{position:absolute;inset:0;overflow:hidden}
+.maplibregl-map{overflow:hidden;position:relative}
+.maplibregl-canvas{position:absolute;left:0;top:0}
+.maplibregl-canary{background-color:salmon}
+#map{display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 #map.drag{cursor:grabbing}
 #map.hit{cursor:pointer}
 .find{position:absolute;left:16px;top:16px;width:220px}
@@ -130,6 +134,7 @@ header{padding:8px}header button{font-size:14px;padding:7px 11px}
 </header>
 <main>
 <section class="view" id="view-map">
+  <div id="gl" aria-hidden="true"></div>
   <canvas id="map" tabindex="0" aria-label="World map of urban heat islands. Arrow keys move, plus and minus zoom. The Cities tab lists the same figures as a table."></canvas>
   <div class="find"><input id="find" type="search" list="citylist" placeholder="Find a city" aria-label="Find a city on the map"><datalist id="citylist"></datalist></div>
   <div class="bar" id="mapbar"></div>
@@ -149,7 +154,7 @@ header{padding:8px}header button{font-size:14px;padding:7px 11px}
     <select id="minarea"><option value="0">All sizes</option><option value="50">Over 50 km²</option><option value="200">Over 200 km²</option><option value="1000">Over 1,000 km²</option></select>
     <div class="key" id="sizekey"></div>
   </div>
-  <div class="attrib">Heat islands: <a href="https://doi.org/10.7927/s5m5-zk14" target="_blank" rel="noopener">Yale YCEO / NASA SEDAC</a> (Chakraborty &amp; Lee), 2003–2018, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> · Names: <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a> · Base map: Natural Earth</div>
+  <div class="attrib">Heat islands: <a href="https://doi.org/10.7927/s5m5-zk14" target="_blank" rel="noopener">Yale YCEO / NASA SEDAC</a> (Chakraborty &amp; Lee), 2003–2018, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a> · Names: <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a> · <span id="basecredit">Base map: Natural Earth, in the colours of <a href="https://github.com/openmaptiles/positron-gl-style/blob/master/LICENSE.md" target="_blank" rel="noopener">Positron</a> (Stamen for CARTO, CC BY)</span></div>
   <div class="tip" id="tip" hidden></div>
 </section>
 
@@ -229,16 +234,17 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const mx = lon => (lon + 180) / 360;
 const my = lat => (1 - Math.log(Math.tan(Math.PI / 4 + clamp(lat, -85, 85) * Math.PI / 360)) / Math.PI) / 2;
 const TOP = my(84), BOTTOM = my(-60);
-const COL = {ocean:'#e4e7eb', land:'#fdfdfb', river:'#d5dce6'};
+const COL = {ocean:'#c2c8ca', land:'#f2f3f0', river:'#bdcbd0', line:'#b3b3b3'};
 
 /* ---------- colour scale: blue = cooler than the surroundings, red = warmer ---------- */
 const BREAKS = [-1.5, -0.75, -0.25, 0.25, 0.75, 1.5];
 const COLORS = ['#0f4a96', '#338ced', '#a9ccf4', '#dcdad5', '#f5aa9d', '#dc3c3d', '#8e1b1f'];
+const NOVALUE = '#fff';
 const num = v => (v < 0 ? '−' : '') + Math.abs(v);
 const BINLABEL = COLORS.map((_, i) => i === 0 ? `${num(BREAKS[0])} or lower` : i === BREAKS.length ? `above ${num(BREAKS[i - 1])}`
   : i === 3 ? `about zero (±${BREAKS[3]})` : `${num(BREAKS[i - 1])} to ${num(BREAKS[i])}`);
 const binOf = v => v === null ? -1 : (i => i < 0 ? BREAKS.length : i)(BREAKS.findIndex(b => v <= b));
-const colorOf = v => v === null ? '#fff' : COLORS[binOf(v)];
+const colorOf = v => v === null ? NOVALUE : COLORS[binOf(v)];
 const temp = v => v === null ? '—' : (Math.abs(v) < .05 ? '0.0' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(1));
 
 const KEYS = ['da', 'na', 'ds', 'ns', 'dw', 'nw'];
@@ -279,9 +285,9 @@ let W = 0, H = 0, DPR = 1, selected = null, queued = false, hits = [], anim = 0,
 const off = new Set();
 const view = {cx: mx(12), cy: my(28), w: 1200};
 const minW = () => W < 760 ? Math.max(W, 420) : Math.max(W, H / (BOTTOM - TOP));
-const MAXW = 6e5;
+const maxW = () => gl ? 512 * 2 ** 12 : 6e5;         // street level only when the street map is there
 function limit(){
-  view.w = clamp(view.w, minW(), MAXW);
+  view.w = clamp(view.w, minW(), maxW());
   view.cx = ((view.cx % 1) + 1) % 1;
   const half = H / 2 / view.w;
   view.cy = (BOTTOM - TOP) <= 2 * half ? (TOP + BOTTOM) / 2 : clamp(view.cy, TOP + half, BOTTOM - half);
@@ -290,7 +296,7 @@ const homeView = () => ({x: mx(W < 760 ? 30 : 12), y: my(28), w: Math.max(minW()
 function home(){ const h = homeView(); view.w = h.w; view.cx = h.x; view.cy = h.y; limit(); redraw(); }
 function zoomAt(f, px = W / 2, py = H / 2){
   const wx = view.cx + (px - W / 2) / view.w, wy = view.cy + (py - H / 2) / view.w;
-  view.w = clamp(view.w * f, minW(), MAXW);
+  view.w = clamp(view.w * f, minW(), maxW());
   view.cx = wx - (px - W / 2) / view.w; view.cy = wy - (py - H / 2) / view.w;
   limit(); redraw();
 }
@@ -299,7 +305,7 @@ function flyTo(x, y, w){
   let dx = x - view.cx; dx -= Math.round(dx);
   const s = {cx: view.cx, cy: view.cy, w: view.w}, t0 = performance.now();
   const dur = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1100;
-  w = clamp(w, minW(), MAXW);
+  w = clamp(w, minW(), maxW());
   const step = now => {
     const t = dur ? clamp((now - t0) / dur, 0, 1) : 1;
     const e = t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -317,6 +323,50 @@ function flyCity(c){
   const l = W > 760 ? $('legend').offsetWidth + 30 : 0, r = W > 760 ? 390 : 0;
   const w = clamp(.6 * Math.min((W - l - r) / Math.max(x1 - x0, 1e-5), (H - 120) / Math.max(y1 - y0, 1e-5)), 9000, 2e5);
   flyTo((x0 + x1) / 2 - (l - r) / 2 / w, (y0 + y1) / 2 + (W > 760 ? 0 : H * .18 / w), w);
+}
+
+/* ---------- online basemap: OpenFreeMap's "Positron" style, drawn by MapLibre under the data ----------
+   If the library, the style or the tiles cannot be loaded, the built-in Positron-coloured map stays. */
+const GL_LIB = 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js';
+const GL_SRI = 'sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF';
+const GL_STYLE = 'https://tiles.openfreemap.org/styles/positron';
+let gl = null;
+const unmy = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180 / Math.PI;
+const camera = () => ({center: [view.cx * 360 - 180, unmy(view.cy)], zoom: Math.log2(view.w / 512)});
+function syncGl(){ gl.jumpTo(camera()); gl.redraw(); }
+function quietStyle(style){
+  // the data brings its own city labels, so the street map only names places once you are close
+  style.layers = style.layers.filter(l => !(l['source-layer'] === 'place' && /country|continent|state/.test(l.id)));
+  for (const l of style.layers) {
+    if (l['source-layer'] === 'place') l.minzoom = Math.max(l.minzoom || 0, 8);
+  }
+  return style;
+}
+async function startGl(style){
+  let map;
+  try {
+    map = new maplibregl.Map({container: 'gl', style: quietStyle(await style), ...camera(), interactive: false, attributionControl: false,
+      minZoom: -2, maxZoom: 22, fadeDuration: 0, transformConstrain: (center, zoom) => ({center, zoom})});
+  } catch (_) { $('gl').replaceChildren(); return; }      // no style or no WebGL
+  const credit = $('basecredit').innerHTML;
+  let tiles = false;
+  map.on('error', () => {});
+  map.on('data', e => { if (e.dataType === 'source' && e.tile && e.tile.state === 'loaded' && map.getSource(e.sourceId)?.type === 'vector') tiles = true; });
+  // switch over only once real map tiles have arrived
+  map.on('idle', () => {
+    if (gl || !tiles) return;
+    gl = map;
+    $('basecredit').innerHTML = 'Base map: <a href="https://github.com/openmaptiles/positron-gl-style/blob/master/LICENSE.md" target="_blank" rel="noopener">Positron</a> (Stamen for CARTO, CC BY), <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://openmaptiles.org" target="_blank" rel="noopener">OpenMapTiles</a>, data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+    redraw();
+  });
+  map.on('webglcontextlost', () => { gl = null; tiles = false; $('basecredit').innerHTML = credit; limit(); redraw(); });
+}
+function loadBasemap(){
+  const style = fetch(GL_STYLE).then(r => r.ok ? r.json() : Promise.reject(r.status));
+  style.catch(() => {});
+  const tag = document.createElement('script');
+  tag.src = GL_LIB; tag.integrity = GL_SRI; tag.crossOrigin = 'anonymous'; tag.onload = () => startGl(style);
+  document.head.append(tag);
 }
 
 /* ---------- drawing ---------- */
@@ -346,7 +396,7 @@ function sprite(color, r){
     s = document.createElement('canvas'); s.width = s.height = d;
     const g2 = s.getContext('2d'); g2.setTransform(DPR, 0, 0, DPR, 0, 0);
     g2.beginPath(); g2.arc(d / 2 / DPR, d / 2 / DPR, R, 0, 7); g2.fillStyle = color; g2.fill();
-    g2.strokeStyle = 'rgba(20,23,28,.45)'; g2.lineWidth = R > 2.6 ? .8 : .45; g2.stroke();
+    g2.strokeStyle = color === NOVALUE ? 'rgba(20,23,28,.6)' : 'rgba(20,23,28,.45)'; g2.lineWidth = R > 2.6 ? .8 : .45; g2.stroke();
     s.side = d / DPR; sprites.set(id, s);
   }
   return s;
@@ -357,9 +407,10 @@ function draw(){
   if (!W) return;
   const w = view.w, ks = copies();
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.fillStyle = COL.ocean; ctx.fillRect(0, 0, W, H);
+  if (gl) { ctx.clearRect(0, 0, W, H); syncGl(); }
+  else { ctx.fillStyle = COL.ocean; ctx.fillRect(0, 0, W, H); }
   ctx.lineJoin = ctx.lineCap = 'round';
-  for (const k of ks) {
+  for (const k of gl ? [] : ks) {
     fill(BASE.land, k, COL.land);
     fill(BASE.lakes, k, COL.ocean);
     if (w > 7000) {
@@ -368,7 +419,7 @@ function draw(){
       fill(BASE.dlakes, k, COL.ocean);
       if (w < 120000) { trace(BASE.rivers, k, false); ctx.strokeStyle = COL.river; ctx.lineWidth = clamp(Math.log2(w / 8000), .6, 2.5); ctx.stroke(); }
     }
-    ctx.strokeStyle = '#9aa1ab'; ctx.lineWidth = .6; ctx.globalAlpha = .75;
+    ctx.strokeStyle = COL.line; ctx.lineWidth = .8;
     trace(BASE.border, k, false); ctx.stroke();
     ctx.setLineDash([3, 3]); trace(BASE.dispute, k, false); ctx.stroke(); ctx.setLineDash([]);
     ctx.globalAlpha = 1;
@@ -376,15 +427,17 @@ function draw(){
 
   hits = [];
   const marks = [];
+  // over the street map, fills thin out as you zoom in so that roads and names stay readable
+  const fillAlpha = gl ? clamp(.78 - (Math.log2(w / 512) - 7) * .1, .42, .78) : .78;
   for (const k of ks) {
     const ox = W / 2 + (k - view.cx) * w, oy = H / 2 - view.cy * w;
     for (const c of BYSIZE) {
-      const X = c.wx * w + ox, Y = c.wy * w + oy, size = pxAcross(c), reach = Math.max(size * 1.6, 20);
+      const X = c.wx * w + ox, Y = c.wy * w + oy, size = pxAcross(c), reach = size > 18 ? Math.max(size * 3, 200) : 20;
       if (X < -reach || X > W + reach || Y < -reach || Y > H + reach || !shown(c)) continue;
       const v = val(c), col = colorOf(v), poly = clamp((size - 18) / 16, 0, 1), r = radius(c);
       if (poly > 0) {
         trace(shapesOf(c), k, true);
-        ctx.globalAlpha = poly * .78; ctx.fillStyle = col; ctx.fill('evenodd');
+        ctx.globalAlpha = poly * fillAlpha; ctx.fillStyle = col; ctx.fill('evenodd');
         ctx.globalAlpha = poly; ctx.strokeStyle = c === selected ? '#14171c' : 'rgba(20,23,28,.55)'; ctx.lineWidth = c === selected ? 2.2 : .8; ctx.stroke();
       }
       if (poly < 1) {
@@ -392,8 +445,8 @@ function draw(){
         ctx.globalAlpha = 1 - poly; ctx.drawImage(stamp, X - stamp.side / 2, Y - stamp.side / 2, stamp.side, stamp.side);
       }
       ctx.globalAlpha = 1;
-      if (c === selected) { ctx.beginPath(); ctx.arc(X, Y, Math.max(r + 4, poly ? size / 2 + 6 : 0), 0, 7); ctx.strokeStyle = '#14171c'; ctx.lineWidth = poly ? 0.01 : 2; ctx.stroke(); }
-      marks.push({c, X, Y, r: poly > .5 ? size / 2 : r, poly});
+      if (c === selected && !poly) { ctx.beginPath(); ctx.arc(X, Y, r + 4, 0, 7); ctx.strokeStyle = '#14171c'; ctx.lineWidth = 2; ctx.stroke(); }
+      marks.push({c, X, Y, r: poly > .5 ? size / 2 : r, poly, k});
     }
   }
   hits = marks;
@@ -413,7 +466,7 @@ function drawLabels(marks){
   const rel = view.w / minW(), cap = (rel < 1.6 ? 26 : rel < 4 ? 40 : 70) * (W < 760 ? .4 : 1);
   ctx.font = `600 ${W < 760 ? 11 : 12.5}px Inter, system-ui, sans-serif`; ctx.textBaseline = 'middle';
   const placed = blockedAreas();
-  const list = [...marks].sort((a, b) => (b.c === selected) - (a.c === selected) || (b.c.pops[0] || 0) - (a.c.pops[0] || 0) || b.c.area - a.c.area).slice(0, 500);
+  const list = (gl && view.w > 131072 ? marks.filter(m => m.c === selected) : [...marks]).sort((a, b) => (b.c === selected) - (a.c === selected) || (b.c.pops[0] || 0) - (a.c.pops[0] || 0) || b.c.area - a.c.area).slice(0, 500);
   let n = 0;
   for (const m of list) {
     if (n >= cap) break;
@@ -437,7 +490,7 @@ function renderControls(){
 function renderLegend(){
   const inSize = CITIES.filter(c => c.area >= minArea), count = i => inSize.filter(c => binOf(val(c)) === i).length;
   const rows = COLORS.map((col, i) => [i, col, BINLABEL[i]]).reverse();
-  if (count(-1)) rows.push([-1, '#fff', 'no value']);
+  if (count(-1)) rows.push([-1, NOVALUE, 'no value']);
   $('bins').innerHTML = rows.map(([i, col, label]) => `<label class="b${off.has(i) ? ' off' : ''}"><i style="background:${col}"></i><span>${label}</span><span class="n">${fmt(count(i))}</span><input type="checkbox" data-bin="${i}"${off.has(i) ? '' : ' checked'} aria-label="Show ${label}"></label>`).join('');
   const v = inSize.map(c => val(c)).filter(x => x !== null);
   $('lstat').textContent = v.length ? `On ${when()}, ${Math.round(100 * v.filter(x => x > 0).length / v.length)}% are warmer than their surroundings. Median ${temp(median(v))} °C.` : '';
@@ -462,7 +515,19 @@ function openCard(c){
 }
 
 /* ---------- pointer ---------- */
+function within(c, x, y){
+  let hit = false;
+  for (const a of shapesOf(c)) {
+    if (x < a.x0 || x > a.x1 || y < a.y0 || y > a.y1) continue;
+    const p = a.p;
+    for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2)
+      if ((p[i+1] > y) !== (p[j+1] > y) && x < (p[j] - p[i]) * (y - p[i+1]) / (p[j+1] - p[i+1]) + p[i]) hit = !hit;
+  }
+  return hit;
+}
 function pick(px, py){
+  const x = view.cx + (px - W / 2) / view.w, y = view.cy + (py - H / 2) / view.w;
+  for (let n = hits.length - 1; n >= 0; n--) { const m = hits[n]; if (m.poly > .5 && within(m.c, x - m.k, y)) return m.c; }
   let best = null, bd = Infinity;
   for (const m of hits) {
     const d = Math.hypot(px - m.X, py - m.Y);
@@ -576,7 +641,7 @@ function renderCountries(){
   for (const c of CITIES) { const v = val(c); if (v === null) continue; if (!m.has(c.co)) m.set(c.co, []); m.get(c.co).push(v); }
   const rows = [...m].filter(([, v]) => v.length >= 10).map(([co, v]) => [co, median(v), v.length]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const lo = Math.min(0, ...rows.map(r => r[1])), hi = Math.max(0, ...rows.map(r => r[1])), span = hi - lo || 1, z = -lo / span * 100;
-  $('bars').innerHTML = rows.map(([co, med, n]) => `<span>${esc(co)}</span><span class="track"><u style="left:${z}%"></u><i style="left:${med < 0 ? z + med / span * 100 : z}%;width:${Math.abs(med) / span * 100}%;background:${med < 0 ? '#338ced' : '#dc3c3d'};border-radius:${med < 0 ? '4px 0 0 4px' : '0 4px 4px 0'}"></i></span><span class="v">${temp(med)} °C</span><span class="m">${fmt(n)} areas</span>`).join('');
+  $('bars').innerHTML = rows.map(([co, med, n]) => `<span>${esc(co)}</span><span class="track"><u style="left:${z}%"></u><i style="left:${med < 0 ? z + med / span * 100 : z}%;width:${Math.abs(med) / span * 100}%;background:${med < 0 ? COLORS[1] : COLORS[5]};border-radius:${med < 0 ? '4px 0 0 4px' : '0 4px 4px 0'}"></i></span><span class="v">${temp(med)} °C</span><span class="m">${fmt(n)} areas</span>`).join('');
 }
 
 /* ---------- day against night ---------- */
@@ -690,8 +755,9 @@ $('citylist').innerHTML = [...new Set(BYSIZE.slice(0, 2500).flatMap((c, i) => [`
 $('sizekey').innerHTML = [[50, '50'], [500, '500'], [5000, '5,000 km²']].map(([a, t]) => { const r = clamp(1.1 + Math.sqrt(a) / 9, 1.7, 8.5); return `<span><svg width="${2 * r + 2}" height="${2 * r + 2}" aria-hidden="true"><circle cx="${r + 1}" cy="${r + 1}" r="${r}" fill="#dcdad5" stroke="#555c66" stroke-width=".8"/></svg>${t}</span>`; }).join('');
 new ResizeObserver(() => { if (tab === 'map') resize(); else if (tab === 'daynight') renderScatter(); }).observe(document.querySelector('main'));
 show(location.hash.slice(1) || 'map');
+loadBasemap();
 if (document.fonts) document.fonts.ready.then(redraw);
-window.__map = {view, CITIES, state, openCard, goTo, redraw, show, flyCity};
+window.__map = {view, CITIES, state, openCard, goTo, redraw, show, flyCity, pick, gl: () => gl};
 window.__ready = true;
 </script>
 </body>
